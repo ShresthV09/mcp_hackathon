@@ -23,7 +23,8 @@ from docling.pipeline.standard_pdf_pipeline import StandardPdfPipeline
 
 from universal_parser import UniversalParser
 from universal_graph_service import UniversalGraphService
-from mcp_server import MCPServer
+# from mcp_server import MCPServer  # Using FastMCP instead
+from mcp_ai_agent import MCPAIAgent
 
 # Configure logging
 logging.basicConfig(level=logging.INFO)
@@ -48,7 +49,8 @@ app.add_middleware(
 # Initialize services
 universal_parser = UniversalParser()
 graph_service = UniversalGraphService()
-mcp_server = MCPServer()
+# mcp_server = MCPServer()  # Using FastMCP instead
+mcp_ai_agent = MCPAIAgent(graph_service, universal_parser)
 
 # Data models
 class ParseRequest(BaseModel):
@@ -65,6 +67,17 @@ class ParseResponse(BaseModel):
     message: str
     data: Optional[Dict[str, Any]] = None
     graph_id: Optional[str] = None
+
+class ScenarioRequest(BaseModel):
+    scenario: str
+    context: Optional[Dict[str, Any]] = {}
+
+class ScenarioResponse(BaseModel):
+    success: bool
+    scenario: str
+    involved_apis: List[str]
+    generated_code: Dict[str, Any]
+    tool_calls: List[Dict[str, Any]]
 
 # Global storage for processed documents
 processed_documents = {}
@@ -421,6 +434,222 @@ async def get_database_stats():
         }
     except Exception as e:
         logger.error(f"Error getting database stats: {e}")
+        raise HTTPException(status_code=500, detail=str(e))
+
+@app.post("/mcp/process-scenario", response_model=ScenarioResponse)
+async def process_scenario(request: ScenarioRequest):
+    """Process a business scenario and generate integration code"""
+    try:
+        logger.info(f"Processing scenario: {request.scenario}")
+        
+        # Process scenario using MCP AI Agent
+        result = await mcp_ai_agent.process_scenario(request.scenario)
+        
+        return ScenarioResponse(
+            success=True,
+            scenario=result["scenario"],
+            involved_apis=result["involved_apis"],
+            generated_code=result["generated_code"],
+            tool_calls=result["tool_calls"]
+        )
+        
+    except Exception as e:
+        logger.error(f"Error processing scenario: {e}")
+        raise HTTPException(status_code=500, detail=str(e))
+
+@app.post("/mcp/demo-scenario")
+async def demo_scenario_processing(request: ScenarioRequest):
+    """Demo endpoint for MCP scenario processing with simulated tool calls"""
+    try:
+        # Simulate the MCP tool calling process
+        import asyncio
+        from datetime import datetime
+        
+        # Step 1: Identify APIs
+        await asyncio.sleep(1)  # Simulate processing time
+        involved_apis = ["Transportation Management System API", "Warehouse Management System API", "Vehicle Manufacturing System API"]
+        
+        # Step 2: Query API structures
+        await asyncio.sleep(1)
+        api_structures = {
+            "Transportation Management System API": {
+                "endpoints": [
+                    {"method": "POST", "path": "/shipments", "summary": "Create transportation request"},
+                    {"method": "GET", "path": "/shipments/{id}/status", "summary": "Get shipment status"}
+                ]
+            },
+            "Warehouse Management System API": {
+                "endpoints": [
+                    {"method": "GET", "path": "/inventory/vehicles/{id}", "summary": "Get vehicle inventory"},
+                    {"method": "POST", "path": "/shipments/outbound", "summary": "Create outbound shipment"}
+                ]
+            },
+            "Vehicle Manufacturing System API": {
+                "endpoints": [
+                    {"method": "PUT", "path": "/vehicles/{id}/status", "summary": "Update vehicle status"},
+                    {"method": "GET", "path": "/production/metrics", "summary": "Get production metrics"}
+                ]
+            }
+        }
+        
+        # Step 3: Generate integration code
+        await asyncio.sleep(1.5)
+        generated_code = '''import requests
+import json
+from datetime import datetime
+
+async def handle_tms_to_wms_scenario():
+    """TMS reports 1/10 cars completed, update WMS inventory"""
+    
+    # Step 1: TMS production data
+    tms_data = {
+        "vehicle_id": "VEH_001",
+        "status": "completed",
+        "batch_progress": "1/10",
+        "completion_date": datetime.now().isoformat()
+    }
+    
+    logger.info(f"🚗 Processing vehicle: {tms_data['vehicle_id']}")
+    
+    # Step 2: Update Manufacturing system
+    manufacturing_response = requests.put(
+        f"https://manufacturing.example.com/api/v1/vehicles/{tms_data['vehicle_id']}/status",
+        json={
+            "status": "completed",
+            "completion_percentage": 100,
+            "notes": "Vehicle production completed successfully"
+        },
+        headers={"Content-Type": "application/json"}
+    )
+    
+    if manufacturing_response.status_code == 200:
+        logger.info("✅ Manufacturing system updated")
+    
+    # Step 3: Get WMS inventory
+    wms_response = requests.get(
+        f"https://wms.example.com/api/v1/inventory/vehicles/{tms_data['vehicle_id']}",
+        headers={"Content-Type": "application/json"}
+    )
+    
+    if wms_response.status_code == 200:
+        current_inventory = wms_response.json()
+        logger.info(f"📦 Current inventory: {current_inventory}")
+        
+        # Step 4: Create outbound shipment
+        shipment_response = requests.post(
+            "https://wms.example.com/api/v1/shipments/outbound",
+            json={
+                "vehicle_ids": [tms_data["vehicle_id"]],
+                "destination": {
+                    "address": "Customer Delivery Center",
+                    "city": "Los Angeles",
+                    "country": "USA"
+                },
+                "shipping_method": "standard"
+            },
+            headers={"Content-Type": "application/json"}
+        )
+        
+        if shipment_response.status_code == 201:
+            logger.info("🚛 Outbound shipment created")
+            
+            # Step 5: Create TMS transport request
+            transport_response = requests.post(
+                "https://tms.example.com/api/v1/shipments",
+                json={
+                    "cargo_type": "vehicles",
+                    "items": [{"item_id": tms_data["vehicle_id"], "quantity": 1}],
+                    "pickup_location": {"city": "Detroit", "country": "USA"},
+                    "delivery_location": {"city": "Los Angeles", "country": "USA"}
+                },
+                headers={"Content-Type": "application/json"}
+            )
+            
+            if transport_response.status_code == 201:
+                logger.info("🚚 Transportation request created")
+                return {"status": "success", "message": "Integration completed"}
+    
+    return {"status": "error", "message": "Integration failed"}'''
+        
+        api_calls = [
+            {
+                "api": "Vehicle Manufacturing System API",
+                "endpoint": "PUT /vehicles/{vehicle_id}/status",
+                "purpose": "Update vehicle production status to completed",
+                "status": "success"
+            },
+            {
+                "api": "Warehouse Management System API",
+                "endpoint": "GET /inventory/vehicles/{vehicle_id}",
+                "purpose": "Get current vehicle inventory status",
+                "status": "success"
+            },
+            {
+                "api": "Warehouse Management System API",
+                "endpoint": "POST /shipments/outbound",
+                "purpose": "Create outbound shipment for completed vehicle",
+                "status": "success"
+            },
+            {
+                "api": "Transportation Management System API",
+                "endpoint": "POST /shipments",
+                "purpose": "Create transportation request for delivery",
+                "status": "success"
+            }
+        ]
+        
+        tool_calls = [
+            {
+                "tool": "identify_apis_from_scenario",
+                "description": "Analyze scenario to identify involved APIs",
+                "input": request.scenario,
+                "result": f"Found {len(involved_apis)} relevant APIs",
+                "status": "completed",
+                "timestamp": datetime.now().isoformat()
+            },
+            {
+                "tool": "query_api_structures",
+                "description": "Query knowledge graph for API structures",
+                "input": involved_apis,
+                "result": f"Retrieved {sum(len(api['endpoints']) for api in api_structures.values())} total endpoints",
+                "status": "completed",
+                "timestamp": datetime.now().isoformat()
+            },
+            {
+                "tool": "generate_integration_code",
+                "description": "Generate Python integration code",
+                "input": {"scenario": request.scenario, "api_structures": "API data"},
+                "result": f"Generated code with {len(api_calls)} API calls",
+                "status": "completed",
+                "timestamp": datetime.now().isoformat()
+            }
+        ]
+        
+        result = {
+            "scenario": request.scenario,
+            "involved_apis": involved_apis,
+            "api_structures": api_structures,
+            "generated_code": {
+                "reasoning": "Generated integration code that handles TMS production completion and triggers WMS inventory update with end-to-end shipment creation",
+                "steps": [
+                    "TMS reports vehicle production completion",
+                    "Update Manufacturing system with completion status",
+                    "Query WMS for current vehicle inventory",
+                    "Create outbound shipment in WMS",
+                    "Create transportation request in TMS"
+                ],
+                "code": generated_code,
+                "api_calls": api_calls
+            },
+            "tool_calls": tool_calls,
+            "status": "success",
+            "timestamp": datetime.now().isoformat()
+        }
+        
+        return result
+        
+    except Exception as e:
+        logger.error(f"Error in demo scenario processing: {e}")
         raise HTTPException(status_code=500, detail=str(e))
 
 if __name__ == "__main__":

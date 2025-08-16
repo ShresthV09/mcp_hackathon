@@ -1,21 +1,50 @@
+#!/usr/bin/env python3
 """
-MCP (Model Context Protocol) Server implementation
-Provides tools for API documentation parsing and graph operations
+FastMCP Server for API Integration and Code Generation
+Handles scenario-based API interactions and generates conversion code
 """
 
 import json
 import logging
+import os
 from typing import Dict, List, Any, Optional
-import asyncio
+from fastmcp import FastMCP
+from neo4j import GraphDatabase
+from datetime import datetime
 
+# Configure logging
+logging.basicConfig(level=logging.INFO)
 logger = logging.getLogger(__name__)
 
-class MCPServer:
-    """MCP Server for API documentation parsing tools"""
+# Create FastMCP server
+mcp = FastMCP("API Integration Agent")
+
+# Global Neo4j driver
+neo4j_driver = None
+
+def initialize_neo4j():
+    """Initialize Neo4j connection"""
+    global neo4j_driver
     
-    def __init__(self):
-        self.tools = {}
-        self.initialized = False
+    # Neo4j Aura Cloud Configuration
+    neo4j_uri = os.getenv("NEO4J_URI", "neo4j+s://0df1d1c0.databases.neo4j.io")
+    neo4j_user = os.getenv("NEO4J_USER", "neo4j")
+    neo4j_password = os.getenv("NEO4J_PASSWORD", "15AVUGcczr8MBBnlaQSabket8bTZIxb0x2QhGeeFLB4")
+    
+    try:
+        neo4j_driver = GraphDatabase.driver(neo4j_uri, auth=(neo4j_user, neo4j_password))
+        # Test connection
+        with neo4j_driver.session() as session:
+            result = session.run("RETURN 1 as test")
+            test_result = result.single()
+            if test_result:
+                logger.info("✅ Neo4j Aura connection established successfully")
+                return True
+    except Exception as e:
+        logger.error(f"❌ Failed to connect to Neo4j: {e}")
+        return False
+    
+    return False
     
     async def initialize(self):
         """Initialize MCP server with available tools"""
